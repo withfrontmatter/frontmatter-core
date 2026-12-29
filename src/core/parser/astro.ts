@@ -1,4 +1,5 @@
 import { readText } from "../utils/fs.js";
+import { splitFrontmatter } from "./frontmatter.js";
 
 /**
  * V1 parser:
@@ -54,22 +55,35 @@ export async function parseAstroFile(absPath: string): Promise<AstroParseResult>
 }
 
 function extractFrontmatter(src: string): string {
-  const m = src.match(/^---\s*([\s\S]*?)\s*---/);
-  return m?.[1] ?? "";
+  return splitFrontmatter(src).fmRaw ?? "";
 }
 
 function removeFrontmatter(src: string): string {
-  return src.replace(/^---\s*[\s\S]*?\s*---\s*/m, "");
+  return splitFrontmatter(src).body;
 }
 
 function extractPropsInterface(frontmatter: string): ExportedProp[] {
   // export interface Props { title: string; count?: number; }
-  const m = frontmatter.match(/export\s+interface\s+Props\s*{([\s\S]*?)}/m);
+  const m = /export\s+interface\s+Props\s*(?:extends\s+[^{]+)?{/.exec(frontmatter);
   if (!m) return [];
 
-  const body = m[1]!;
-  const lines = body
-    .split("\n")
+  // Walk to the matching closing brace so inline object types such as
+  // `{ label: string }` do not end the interface early.
+  const start = m.index + m[0].length;
+  let depth = 1;
+  let end = start;
+  for (; end < frontmatter.length; end++) {
+    const ch = frontmatter[end];
+    if (ch === "{") depth++;
+    else if (ch === "}") {
+      depth--;
+      if (depth === 0) break;
+    }
+  }
+  if (depth !== 0) return [];
+
+  const body = frontmatter.slice(start, end);
+  const lines = splitMembers(body)
     .map((l) => l.trim())
     .filter((l) => l && !l.startsWith("//"));
 
@@ -78,7 +92,7 @@ function extractPropsInterface(frontmatter: string): ExportedProp[] {
   for (const line of lines) {
     // title: string;
     // count?: number;
-    const mm = line.match(/^([A-Za-z_][\w]*)\s*(\?)?\s*:\s*([^;]+)\s*;?/);
+    const mm = line.match(/^([A-Za-z_][\w]*)\s*(\?)?\s*:\s*([\s\S]+?)\s*;?$/);
     if (!mm) continue;
 
     const key = mm[1]!;
@@ -94,6 +108,30 @@ function extractPropsInterface(frontmatter: string): ExportedProp[] {
   }
 
   return out;
+}
+
+/**
+ * Split an interface body into members on `;`, `,` or newlines that are not
+ * inside a nested type such as `{ label: string; href: string }`.
+ */
+function splitMembers(body: string): string[] {
+  const members: string[] = [];
+  let depth = 0;
+  let current = "";
+
+  for (const ch of body) {
+    if (ch === "{" || ch === "(" || ch === "[" || ch === "<") depth++;
+    else if (ch === "}" || ch === ")" || ch === "]" || ch === ">") depth = Math.max(0, depth - 1);
+
+    if (depth === 0 && (ch === ";" || ch === "," || ch === "\n")) {
+      members.push(current);
+      current = "";
+      continue;
+    }
+    current += ch;
+  }
+  members.push(current);
+  return members;
 }
 
 function extractAstroPropsDestructuring(frontmatter: string): ExportedProp[] {

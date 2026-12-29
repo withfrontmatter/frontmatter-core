@@ -1,5 +1,6 @@
 import yaml from "js-yaml";
 import { readText } from "../utils/fs.js";
+import { splitFrontmatter } from "./frontmatter.js";
 import type { Field, FieldType } from "../ir/types.js";
 
 export type MarkdownParseResult = {
@@ -18,11 +19,6 @@ export async function parseMarkdownFile(absPath: string): Promise<MarkdownParseR
   return { frontmatter: frontmatter ?? {}, fields, body };
 }
 
-function splitFrontmatter(src: string): { fmRaw: string | null; body: string } {
-  const m = src.match(/^---\s*([\s\S]*?)\s*---\s*([\s\S]*)$/);
-  if (!m) return { fmRaw: null, body: src };
-  return { fmRaw: m[1] ?? "", body: m[2] ?? "" };
-}
 
 function inferFields(obj: Record<string, any>): Field[] {
   if (!obj || typeof obj !== "object") return [];
